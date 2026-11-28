@@ -1,0 +1,1188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>E-Ink Math Pad — Stylus to LaTeX</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#ffffff">
+
+  <link rel="stylesheet" href="katex/katex.min.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css';">
+  <script defer src="katex/katex.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js';"></script>
+  <script defer src="katex/contrib/auto-render.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js';"></script>
+
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #000000;
+      --muted: #444444;
+      --light: #ececec;
+      --border: #000000;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "Courier New", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      overscroll-behavior: none;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 6px;
+      gap: 8px;
+    }
+
+    /* Top Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border: 2px solid var(--border);
+      padding: 6px 8px;
+      background: var(--bg);
+    }
+
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .app-title {
+      font-weight: 800;
+      font-size: 0.98rem;
+      letter-spacing: -0.02em;
+      margin-right: 4px;
+    }
+
+    .btn, select.btn {
+      appearance: none;
+      background: var(--bg);
+      color: var(--fg);
+      border: 2px solid var(--border);
+      padding: 5px 9px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      border-radius: 0;
+      line-height: 1.15;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      user-select: none;
+    }
+
+    .btn:active, .btn.active {
+      background: var(--fg);
+      color: var(--bg);
+    }
+
+    .btn-primary {
+      background: var(--fg);
+      color: var(--bg);
+    }
+
+    .btn-primary:active {
+      background: var(--bg);
+      color: var(--fg);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .status-pill {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      padding: 3px 7px;
+      border: 1.5px solid var(--border);
+      background: var(--light);
+      font-weight: 700;
+    }
+
+    /* Writing Stage (Canvas + Floating In-Place KaTeX Overlays) */
+    .canvas-stage {
+      position: relative;
+      width: 100%;
+      height: 52vh;
+      min-height: 290px;
+      max-height: 620px;
+      border: 2.5px solid var(--border);
+      background-color: #ffffff;
+      background-image: radial-gradient(#000000 0.85px, transparent 0.85px);
+      background-size: 24px 24px;
+      overflow: hidden;
+      touch-action: none;
+      user-select: none;
+    }
+
+    canvas#ink-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    /* Bounding Box Indicator for Pending Ink */
+    #pending-bbox {
+      position: absolute;
+      border: 1.5px dashed #000000;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* In-Place Converted KaTeX Cards on the Canvas */
+    #overlay-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .canvas-math-card {
+      position: absolute;
+      pointer-events: auto;
+      background: #ffffff;
+      border: 2px solid #000000;
+      padding: 6px 10px;
+      box-shadow: 3px 3px 0 #000000;
+      max-width: calc(100% - 16px);
+      cursor: move;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 1.15rem;
+    }
+
+    .canvas-math-card .card-del {
+      border: 1.5px solid #000;
+      background: #fff;
+      color: #000;
+      font-weight: bold;
+      font-size: 0.72rem;
+      padding: 1px 5px;
+      cursor: pointer;
+    }
+
+    .canvas-hint {
+      position: absolute;
+      bottom: 6px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      font-size: 0.75rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      background: rgba(255, 255, 255, 0.88);
+      padding: 2px 6px;
+    }
+
+    /* Bottom Split: Live LaTeX Notebook & Editable Source */
+    .notebook-panel {
+      border: 2px solid var(--border);
+      padding: 8px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 6px;
+    }
+
+    .panel-title {
+      font-weight: 800;
+      font-size: 0.9rem;
+    }
+
+    .entries-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .entry-card {
+      border: 1.5px solid var(--border);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--bg);
+    }
+
+    .entry-preview {
+      font-size: 1.15rem;
+      padding: 6px 8px;
+      background: var(--light);
+      border-left: 3px solid var(--border);
+      overflow-x: auto;
+    }
+
+    .entry-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .latex-input {
+      flex: 1;
+      min-width: 180px;
+      font-family: var(--font-mono);
+      font-size: 0.84rem;
+      padding: 5px 7px;
+      border: 1.5px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 0;
+    }
+
+    .doc-export-box {
+      width: 100%;
+      min-height: 74px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      padding: 7px;
+      border: 1.5px solid var(--border);
+      background: var(--light);
+      color: var(--fg);
+      resize: vertical;
+    }
+
+    .empty-msg {
+      font-size: 0.84rem;
+      color: var(--muted);
+      padding: 8px 4px;
+      text-align: center;
+    }
+
+    @media (max-width: 480px) {
+      body { padding: 4px; gap: 6px; }
+      .toolbar { padding: 5px; gap: 4px; }
+      .btn, select.btn { padding: 4px 7px; font-size: 0.76rem; }
+      .canvas-stage { height: 46vh; min-height: 240px; }
+      .app-title { font-size: 0.88rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Controls -->
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <span class="app-title">E-Ink Math Pad</span>
+      <span class="status-pill" id="status-pill">Ready (Write math)</span>
+    </div>
+
+    <div class="toolbar-group">
+      <button type="button" class="btn btn-primary" id="btn-convert" onclick="convertPendingInk()">
+        Convert &#9166;
+      </button>
+      <select class="btn" id="auto-delay-select" aria-label="Auto-convert delay after pen lift" onchange="updateAutoDelay()">
+        <option value="1200">Auto: 1.2s</option>
+        <option value="1800" selected>Auto: 1.8s</option>
+        <option value="2800">Auto: 2.8s</option>
+        <option value="0">Manual Only</option>
+      </select>
+      <button type="button" class="btn active" id="btn-inplace" onclick="toggleInPlaceMode()" title="Replace ink directly on canvas with typeset KaTeX">
+        In-Place: ON
+      </button>
+      <button type="button" class="btn" id="btn-palm" onclick="togglePenOnly()" title="Ignore finger touch when using Wacom stylus">
+        Pen+Touch
+      </button>
+      <button type="button" class="btn" id="btn-undo" onclick="undoStroke()">Undo</button>
+      <button type="button" class="btn" id="btn-clear" onclick="clearAllCanvas()">Clear</button>
+      <button type="button" class="btn" id="btn-demo" onclick="drawDemoEquation()" title="Draw a sample handwritten equation to test LaTeX conversion">
+        &int; Demo
+      </button>
+      <button type="button" class="btn" id="btn-key" onclick="promptApiKey()">Key</button>
+    </div>
+  </div>
+
+  <!-- Handwriting Canvas Stage -->
+  <div class="canvas-stage" id="canvas-stage">
+    <canvas id="ink-canvas"></canvas>
+    <div id="pending-bbox"></div>
+    <div id="overlay-layer"></div>
+    <div class="canvas-hint">
+      <span id="hint-left">Tip: Turn on Boox "Handwriting" refresh mode for zero-lag ink</span>
+      <span id="hint-right">0 strokes</span>
+    </div>
+  </div>
+
+  <!-- Converted LaTeX Stream & Full Document Export -->
+  <div class="notebook-panel">
+    <div class="panel-header">
+      <span class="panel-title">Converted LaTeX Equations &amp; Notes</span>
+      <div class="toolbar-group">
+        <button type="button" class="btn" onclick="copyAllLatex('raw')">Copy All LaTeX</button>
+        <button type="button" class="btn" onclick="copyAllLatex('dollars')">Copy All $$...$$</button>
+        <button type="button" class="btn" onclick="restoreLastInk()" id="btn-restore" disabled>Restore Last Ink</button>
+        <button type="button" class="btn" onclick="clearEntries()">Clear List</button>
+      </div>
+    </div>
+
+    <div id="entries-list" class="entries-list">
+      <div class="empty-msg">Write any formula (e.g. $\int_0^1 x^2\,dx = \frac{1}{3}$ or $\nabla_\theta \ln \pi_\theta(a|s)$) above, or tap <strong>&int; Demo</strong> to test.</div>
+    </div>
+
+    <details style="border-top: 1.5px solid #000; padding-top: 6px;">
+      <summary style="font-weight: 700; font-size: 0.84rem; cursor: pointer;">Combined LaTeX Document Buffer</summary>
+      <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 6px;">
+        <textarea id="doc-export-box" class="doc-export-box" readonly placeholder="Converted LaTeX lines appear here..."></textarea>
+      </div>
+    </details>
+  </div>
+
+  <script>
+    /* ======================================================================
+       1. API Key Discovery (Shared with matt-learning localStorage & Gist)
+       ====================================================================== */
+    var GEMINI_KEY_STORAGE = 'matt_learning_gemini_api_key';
+    var GIST_ID_KEY = 'matt_learning_gist_id';
+    var GIST_TOKEN_KEY = 'matt_learning_gist_token';
+    var DEFAULT_GIST_ID = 'b270eaafff8dc051eca22cc33b394235';
+    var GIST_FILENAME = 'matt_learning_state.json';
+
+    var VISION_MODELS = [
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-1.5-flash'
+    ];
+
+    function getApiKey() {
+      try {
+        return (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function setApiKey(k) {
+      try {
+        if (k && k.trim()) {
+          localStorage.setItem(GEMINI_KEY_STORAGE, k.trim());
+        } else {
+          localStorage.removeItem(GEMINI_KEY_STORAGE);
+        }
+      } catch (e) {}
+      updateKeyBtnLabel();
+    }
+
+    function captureKeyFromUrl() {
+      var str = (location.hash || '') + '&' + (location.search || '');
+      var m = str.match(/[#?&](?:gemini|key)=([^&]+)/);
+      if (m && m[1]) {
+        setApiKey(decodeURIComponent(m[1]).trim());
+        try {
+          history.replaceState(null, document.title, location.pathname);
+        } catch (e) {}
+      }
+    }
+
+    function tryPullKeyFromPrivateGist() {
+      if (getApiKey()) { return; }
+      var gistId = DEFAULT_GIST_ID;
+      var tok = '';
+      try {
+        gistId = (localStorage.getItem(GIST_ID_KEY) || DEFAULT_GIST_ID).trim();
+        tok = (localStorage.getItem(GIST_TOKEN_KEY) || '').trim();
+      } catch (e) {}
+      var headers = { 'Accept': 'application/vnd.github+json' };
+      if (tok) { headers['Authorization'] = 'Bearer ' + tok; }
+      fetch('https://api.github.com/gists/' + gistId + '?t=' + Date.now(), {
+        method: 'GET',
+        headers: headers,
+        cache: 'no-store'
+      })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data || !data.files || !data.files[GIST_FILENAME]) { return; }
+          var state = JSON.parse(data.files[GIST_FILENAME].content || '{}');
+          if (state && state.geminiApiKey && !getApiKey()) {
+            setApiKey(state.geminiApiKey);
+            setStatus('API key synced');
+          }
+        })
+        .catch(function () {});
+    }
+
+    function promptApiKey() {
+      var cur = getApiKey();
+      var entered = window.prompt(
+        'Paste your Gemini API key (stored ONLY in this browser\'s localStorage, never committed to GitHub):',
+        cur || ''
+      );
+      if (entered !== null) {
+        setApiKey(entered);
+        setStatus(entered.trim() ? 'API key saved' : 'API key cleared');
+      }
+    }
+
+    function updateKeyBtnLabel() {
+      var btn = document.getElementById('btn-key');
+      if (!btn) { return; }
+      btn.textContent = getApiKey() ? 'Key \u2713' : 'Key';
+    }
+
+    /* ======================================================================
+       2. Low-Latency E-Ink Stylus Canvas Engine
+       ====================================================================== */
+    var stageEl = document.getElementById('canvas-stage');
+    var canvas = document.getElementById('ink-canvas');
+    /* Use desynchronized: true to minimize compositor latency on Android/Boox */
+    var ctx = (canvas.getContext && canvas.getContext('2d', { desynchronized: true })) || canvas.getContext('2d');
+    var dpr = window.devicePixelRatio || 1;
+
+    var strokes = [];         /* Active un-converted ink strokes on canvas */
+    var lastConvertedStrokes = null;
+    var currentStroke = null;
+    var activePointerId = null;
+    var penOnlyMode = false;
+    var inPlaceMode = true;
+    var autoDelayMs = 1800;
+    var autoTimer = null;
+    var isConverting = false;
+    var entries = [];         /* Recognized LaTeX items */
+
+    function setStatus(msg) {
+      var el = document.getElementById('status-pill');
+      if (el) { el.textContent = msg; }
+    }
+
+    function resizeCanvas() {
+      var rect = stageEl.getBoundingClientRect();
+      dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#000000';
+      redrawAllStrokes();
+    }
+
+    function getStrokeWidth(pressure, pointerType) {
+      if (pointerType === 'pen' && pressure > 0 && pressure !== 0.5) {
+        return Math.max(1.8, Math.min(4.8, 1.5 + pressure * 3.0));
+      }
+      return 2.6;
+    }
+
+    function drawSegment(p0, p1, w) {
+      ctx.beginPath();
+      ctx.lineWidth = w;
+      ctx.strokeStyle = '#000000';
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+
+    function redrawAllStrokes() {
+      var rect = stageEl.getBoundingClientRect();
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      for (var i = 0; i < strokes.length; i++) {
+        var pts = strokes[i].points;
+        if (!pts || pts.length === 0) { continue; }
+        if (pts.length === 1) {
+          ctx.beginPath();
+          ctx.fillStyle = '#000000';
+          ctx.arc(pts[0].x, pts[0].y, pts[0].w * 0.6, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+        for (var j = 1; j < pts.length; j++) {
+          drawSegment(pts[j - 1], pts[j], pts[j].w);
+        }
+      }
+      updatePendingBBoxUI();
+      var hr = document.getElementById('hint-right');
+      if (hr) { hr.textContent = strokes.length + (strokes.length === 1 ? ' stroke' : ' strokes'); }
+    }
+
+    function computeStrokesBBox(strokeList) {
+      if (!strokeList || strokeList.length === 0) { return null; }
+      var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (var i = 0; i < strokeList.length; i++) {
+        var pts = strokeList[i].points;
+        for (var j = 0; j < pts.length; j++) {
+          var p = pts[j];
+          if (p.x < minX) { minX = p.x; }
+          if (p.y < minY) { minY = p.y; }
+          if (p.x > maxX) { maxX = p.x; }
+          if (p.y > maxY) { maxY = p.y; }
+        }
+      }
+      if (!isFinite(minX)) { return null; }
+      return {
+        minX: minX,
+        minY: minY,
+        maxX: maxX,
+        maxY: maxY,
+        width: Math.max(12, maxX - minX),
+        height: Math.max(12, maxY - minY)
+      };
+    }
+
+    function updatePendingBBoxUI() {
+      var boxEl = document.getElementById('pending-bbox');
+      if (!boxEl) { return; }
+      var bb = computeStrokesBBox(strokes);
+      if (!bb) {
+        boxEl.style.display = 'none';
+        return;
+      }
+      var pad = 10;
+      boxEl.style.display = 'block';
+      boxEl.style.left = Math.max(0, bb.minX - pad) + 'px';
+      boxEl.style.top = Math.max(0, bb.minY - pad) + 'px';
+      boxEl.style.width = (bb.width + pad * 2) + 'px';
+      boxEl.style.height = (bb.height + pad * 2) + 'px';
+    }
+
+    function scheduleAutoConvert() {
+      if (autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+      if (autoDelayMs > 0 && strokes.length > 0 && !isConverting) {
+        setStatus('Waiting ' + (autoDelayMs / 1000).toFixed(1) + 's...');
+        autoTimer = setTimeout(function () {
+          autoTimer = null;
+          if (!currentStroke && strokes.length > 0 && !isConverting) {
+            convertPendingInk();
+          }
+        }, autoDelayMs);
+      }
+    }
+
+    function getStageCoords(e) {
+      var rect = canvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+        w: getStrokeWidth(e.pressure || 0.5, e.pointerType)
+      };
+    }
+
+    canvas.addEventListener('pointerdown', function (e) {
+      if (penOnlyMode && e.pointerType === 'touch') { return; }
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') { return; }
+      e.preventDefault();
+      if (autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+      activePointerId = e.pointerId;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+
+      var pt = getStageCoords(e);
+      currentStroke = { points: [pt] };
+      strokes.push(currentStroke);
+
+      ctx.beginPath();
+      ctx.fillStyle = '#000000';
+      ctx.arc(pt.x, pt.y, pt.w * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+      setStatus(e.pointerType === 'pen' ? 'Stylus writing...' : 'Writing...');
+    });
+
+    canvas.addEventListener('pointermove', function (e) {
+      if (!currentStroke || e.pointerId !== activePointerId) { return; }
+      e.preventDefault();
+      var events = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : [e];
+      if (!events || events.length === 0) { events = [e]; }
+      for (var i = 0; i < events.length; i++) {
+        var ev = events[i];
+        var pt = getStageCoords(ev);
+        var pts = currentStroke.points;
+        var prev = pts[pts.length - 1];
+        pts.push(pt);
+        drawSegment(prev, pt, pt.w);
+      }
+    });
+
+    function finishStroke(e) {
+      if (!currentStroke || (e && e.pointerId !== activePointerId)) { return; }
+      currentStroke = null;
+      activePointerId = null;
+      updatePendingBBoxUI();
+      var hr = document.getElementById('hint-right');
+      if (hr) { hr.textContent = strokes.length + (strokes.length === 1 ? ' stroke' : ' strokes'); }
+      scheduleAutoConvert();
+    }
+
+    canvas.addEventListener('pointerup', finishStroke);
+    canvas.addEventListener('pointercancel', finishStroke);
+
+    /* ======================================================================
+       3. Toolbar Actions & Demo Equation Generator
+       ====================================================================== */
+    function updateAutoDelay() {
+      var sel = document.getElementById('auto-delay-select');
+      autoDelayMs = sel ? parseInt(sel.value, 10) : 1800;
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      setStatus(autoDelayMs > 0 ? ('Auto: ' + (autoDelayMs / 1000).toFixed(1) + 's') : 'Manual mode');
+    }
+
+    function toggleInPlaceMode() {
+      inPlaceMode = !inPlaceMode;
+      var btn = document.getElementById('btn-inplace');
+      if (btn) {
+        btn.textContent = 'In-Place: ' + (inPlaceMode ? 'ON' : 'OFF');
+        btn.classList.toggle('active', inPlaceMode);
+      }
+    }
+
+    function togglePenOnly() {
+      penOnlyMode = !penOnlyMode;
+      var btn = document.getElementById('btn-palm');
+      if (btn) {
+        btn.textContent = penOnlyMode ? 'Pen Only' : 'Pen+Touch';
+        btn.classList.toggle('active', penOnlyMode);
+      }
+      setStatus(penOnlyMode ? 'Palm rejection ON (Pen only)' : 'Pen + finger enabled');
+    }
+
+    function undoStroke() {
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      if (strokes.length > 0) {
+        strokes.pop();
+        redrawAllStrokes();
+        setStatus('Undid stroke');
+      }
+    }
+
+    function clearAllCanvas() {
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      strokes = [];
+      redrawAllStrokes();
+      var ov = document.getElementById('overlay-layer');
+      if (ov) { ov.innerHTML = ''; }
+      setStatus('Canvas cleared');
+    }
+
+    function restoreLastInk() {
+      if (!lastConvertedStrokes || lastConvertedStrokes.length === 0) { return; }
+      strokes = strokes.concat(lastConvertedStrokes);
+      lastConvertedStrokes = null;
+      var btn = document.getElementById('btn-restore');
+      if (btn) { btn.disabled = true; }
+      redrawAllStrokes();
+      setStatus('Restored handwritten strokes');
+    }
+
+    /* Draw a realistic handwritten integral: \int_0^1 x^2 dx = 1/3 */
+    function drawDemoEquation() {
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      var rect = stageEl.getBoundingClientRect();
+      var ox = Math.max(24, Math.min(70, rect.width * 0.08));
+      var oy = Math.max(45, Math.min(110, rect.height * 0.28));
+      var s = Math.min(1.0, (rect.width - 40) / 310);
+
+      function strokeFromCoords(arr) {
+        return {
+          points: arr.map(function (xy) {
+            return { x: ox + xy[0] * s, y: oy + xy[1] * s, w: 2.8 };
+          })
+        };
+      }
+
+      var demoStrokes = [
+        /* Integral sign \int */
+        strokeFromCoords([[28,8],[22,4],[16,10],[14,25],[13,50],[11,72],[6,80],[1,76]]),
+        /* Lower bound 0 */
+        strokeFromCoords([[22,72],[18,78],[19,86],[25,87],[28,80],[25,72],[22,72]]),
+        /* Upper bound 1 */
+        strokeFromCoords([[34,2],[34,18]]),
+        /* x (stroke 1 & 2) */
+        strokeFromCoords([[52,38],[72,62]]),
+        strokeFromCoords([[72,38],[52,62]]),
+        /* superscript 2 */
+        strokeFromCoords([[78,22],[85,18],[91,22],[89,29],[78,36],[92,36]]),
+        /* d */
+        strokeFromCoords([[122,44],[112,46],[109,55],[114,62],[122,59],[123,24],[123,63]]),
+        /* x */
+        strokeFromCoords([[133,40],[150,62]]),
+        strokeFromCoords([[150,40],[133,62]]),
+        /* = */
+        strokeFromCoords([[170,44],[194,44]]),
+        strokeFromCoords([[170,55],[194,55]]),
+        /* 1 (numerator) */
+        strokeFromCoords([[228,16],[228,38]]),
+        /* fraction bar */
+        strokeFromCoords([[210,48],[248,48]]),
+        /* 3 (denominator) */
+        strokeFromCoords([[218,58],[230,55],[236,60],[228,67],[237,73],[230,81],[217,79]])
+      ];
+
+      strokes = strokes.concat(demoStrokes);
+      redrawAllStrokes();
+      setStatus('Demo drawn \u2014 tap Convert \u23ce');
+      scheduleAutoConvert();
+    }
+
+    /* ======================================================================
+       4. Crop Ink Bounding Box to High-Contrast PNG & Call Gemini Vision
+       ====================================================================== */
+    function exportCroppedInkBase64(strokeList) {
+      var bb = computeStrokesBBox(strokeList);
+      if (!bb) { return null; }
+      var pad = 24;
+      var scale = 2;
+      var w = Math.ceil((bb.width + pad * 2) * scale);
+      var h = Math.ceil((bb.height + pad * 2) * scale);
+
+      var off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      var octx = off.getContext('2d');
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, w, h);
+      octx.scale(scale, scale);
+      octx.lineCap = 'round';
+      octx.lineJoin = 'round';
+      octx.strokeStyle = '#000000';
+      octx.fillStyle = '#000000';
+
+      var dx = -bb.minX + pad;
+      var dy = -bb.minY + pad;
+
+      for (var i = 0; i < strokeList.length; i++) {
+        var pts = strokeList[i].points;
+        if (!pts || pts.length === 0) { continue; }
+        if (pts.length === 1) {
+          octx.beginPath();
+          octx.arc(pts[0].x + dx, pts[0].y + dy, pts[0].w * 0.65, 0, Math.PI * 2);
+          octx.fill();
+          continue;
+        }
+        for (var j = 1; j < pts.length; j++) {
+          octx.beginPath();
+          octx.lineWidth = Math.max(2.4, pts[j].w);
+          octx.moveTo(pts[j - 1].x + dx, pts[j - 1].y + dy);
+          octx.lineTo(pts[j].x + dx, pts[j].y + dy);
+          octx.stroke();
+        }
+      }
+
+      var dataUrl = off.toDataURL('image/png');
+      return {
+        base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
+        bbox: bb
+      };
+    }
+
+    function callGeminiVisionChain(apiKey, base64Png, modelIdx) {
+      var idx = modelIdx || 0;
+      if (idx >= VISION_MODELS.length) {
+        return Promise.reject(new Error('All Gemini Vision models failed. Check your API key.'));
+      }
+      var model = VISION_MODELS[idx];
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+
+      var sysPrompt =
+        'You are an expert mathematical and scientific handwriting recognizer for an E-ink tablet. ' +
+        'Convert the user\'s handwritten ink image into clean, accurate LaTeX.\n' +
+        'Rules:\n' +
+        '1. If the image is a mathematical expression, equation, matrix, or derivation, return mode="math" and put ONLY the raw LaTeX expression in "latex" (without outer $$ delimiters).\n' +
+        '2. If the image is plain handwritten words/notes mixed with math, fix any messy handwriting into clean printed English and wrap inline math in $...$, with mode="mixed".\n' +
+        '3. Return ONLY valid JSON with keys: {"mode": "math"|"mixed", "latex": "..."} and no markdown code fences.';
+
+      var body = {
+        systemInstruction: { parts: [{ text: sysPrompt }] },
+        contents: [{
+          role: 'user',
+          parts: [
+            { inline_data: { mime_type: 'image/png', data: base64Png } },
+            { text: 'Transcribe this handwritten ink into LaTeX JSON {"mode":"math"|"mixed","latex":"..."}.' }
+          ]
+        }],
+        generationConfig: { temperature: 0.1 }
+      };
+
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) {
+              var msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + res.status);
+              var err = new Error(msg);
+              err.status = res.status;
+              throw err;
+            }
+            var parts = (data && data.candidates && data.candidates[0] &&
+              data.candidates[0].content && data.candidates[0].content.parts) || [];
+            var txt = parts.map(function (p) { return p.text || ''; }).join('').trim();
+            if (!txt) { throw new Error('Empty response from ' + model); }
+            return { text: txt, model: model };
+          });
+        })
+        .catch(function (err) {
+          /* Try next model on 404, 429, or 503 */
+          if (err && (err.status === 404 || err.status === 429 || err.status === 503) && idx + 1 < VISION_MODELS.length) {
+            return callGeminiVisionChain(apiKey, base64Png, idx + 1);
+          }
+          throw err;
+        });
+    }
+
+    function parseLatexResponse(rawText) {
+      var clean = String(rawText || '').trim()
+        .replace(/^```(?:json|latex)?\s*/i, '')
+        .replace(/\s*```$/, '')
+        .trim();
+      try {
+        var obj = JSON.parse(clean);
+        if (obj && typeof obj.latex === 'string') {
+          return {
+            mode: obj.mode === 'mixed' ? 'mixed' : 'math',
+            latex: obj.latex.trim().replace(/^\$\$|\$\$$/g, '').trim()
+          };
+        }
+      } catch (e) {
+        var m = clean.match(/\{[\s\S]*\}/);
+        if (m) {
+          try {
+            var obj2 = JSON.parse(m[0]);
+            if (obj2 && typeof obj2.latex === 'string') {
+              return {
+                mode: obj2.mode === 'mixed' ? 'mixed' : 'math',
+                latex: obj2.latex.trim().replace(/^\$\$|\$\$$/g, '').trim()
+              };
+            }
+          } catch (e2) {}
+        }
+      }
+      return {
+        mode: 'math',
+        latex: clean.replace(/^\$\$|\$\$$/g, '').trim()
+      };
+    }
+
+    function renderLatexInto(el, latexStr, mode) {
+      if (!el) { return; }
+      if (typeof katex !== 'undefined' && mode !== 'mixed') {
+        try {
+          katex.render(latexStr, el, { displayMode: true, throwOnError: false });
+          return;
+        } catch (e) {}
+      }
+      el.textContent = mode === 'mixed' ? latexStr : ('$$' + latexStr + '$$');
+      if (typeof renderMathInElement === 'function') {
+        renderMathInElement(el, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '$', right: '$', display: false }
+          ],
+          throwOnError: false
+        });
+      }
+    }
+
+    function spawnCanvasCard(entry, bbox) {
+      var ov = document.getElementById('overlay-layer');
+      if (!ov || !bbox) { return; }
+      var card = document.createElement('div');
+      card.className = 'canvas-math-card';
+      card.setAttribute('data-entry-id', entry.id);
+
+      var stageRect = stageEl.getBoundingClientRect();
+      var left = Math.max(6, Math.min(stageRect.width - 140, bbox.minX));
+      var top = Math.max(6, Math.min(stageRect.height - 64, bbox.minY));
+      card.style.left = Math.round(left) + 'px';
+      card.style.top = Math.round(top) + 'px';
+
+      var mathSpan = document.createElement('div');
+      renderLatexInto(mathSpan, entry.latex, entry.mode);
+
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'card-del';
+      delBtn.textContent = '\u00d7';
+      delBtn.title = 'Remove from canvas';
+      delBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        card.remove();
+      });
+
+      card.appendChild(mathSpan);
+      card.appendChild(delBtn);
+
+      /* Allow dragging the typeset card on the canvas */
+      var dragOffset = null;
+      card.addEventListener('pointerdown', function (e) {
+        if (e.target === delBtn) { return; }
+        e.stopPropagation();
+        var r = card.getBoundingClientRect();
+        dragOffset = { x: e.clientX - r.left, y: e.clientY - r.top };
+        try { card.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      card.addEventListener('pointermove', function (e) {
+        if (!dragOffset) { return; }
+        var sr = stageEl.getBoundingClientRect();
+        var nx = Math.max(2, Math.min(sr.width - 60, e.clientX - sr.left - dragOffset.x));
+        var ny = Math.max(2, Math.min(sr.height - 36, e.clientY - sr.top - dragOffset.y));
+        card.style.left = Math.round(nx) + 'px';
+        card.style.top = Math.round(ny) + 'px';
+      });
+      card.addEventListener('pointerup', function () { dragOffset = null; });
+      card.addEventListener('pointercancel', function () { dragOffset = null; });
+
+      ov.appendChild(card);
+    }
+
+    function convertPendingInk() {
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      if (isConverting) { return; }
+      if (strokes.length === 0) {
+        setStatus('Write on canvas first');
+        return;
+      }
+
+      var apiKey = getApiKey();
+      if (!apiKey) {
+        promptApiKey();
+        apiKey = getApiKey();
+        if (!apiKey) { return; }
+      }
+
+      var snapshot = strokes.slice();
+      var cropped = exportCroppedInkBase64(snapshot);
+      if (!cropped) { return; }
+
+      isConverting = true;
+      var btn = document.getElementById('btn-convert');
+      if (btn) { btn.disabled = true; }
+      setStatus('Converting to LaTeX...');
+
+      callGeminiVisionChain(apiKey, cropped.base64, 0)
+        .then(function (res) {
+          var parsed = parseLatexResponse(res.text);
+          var entry = {
+            id: 'eq-' + Date.now(),
+            latex: parsed.latex,
+            mode: parsed.mode,
+            model: res.model
+          };
+          entries.unshift(entry);
+          lastConvertedStrokes = snapshot;
+          var rbtn = document.getElementById('btn-restore');
+          if (rbtn) { rbtn.disabled = false; }
+
+          /* Erase converted strokes from canvas & optionally place typeset card in-place */
+          strokes = [];
+          redrawAllStrokes();
+          if (inPlaceMode) {
+            spawnCanvasCard(entry, cropped.bbox);
+          }
+          renderEntriesList();
+          setStatus('Converted (' + res.model.replace('gemini-', '') + ')');
+        })
+        .catch(function (err) {
+          var msg = (err && err.message) ? err.message : 'Conversion failed';
+          if (/api key|unauthenticated|credential/i.test(msg)) {
+            setApiKey('');
+          }
+          setStatus('Error: ' + msg.slice(0, 32));
+          window.alert('LaTeX conversion failed: ' + msg);
+        })
+        .then(function () {
+          isConverting = false;
+          if (btn) { btn.disabled = false; }
+        });
+    }
+
+    /* ======================================================================
+       5. Notebook List Rendering, Live LaTeX Editing & Copy Helpers
+       ====================================================================== */
+    function renderEntriesList() {
+      var listEl = document.getElementById('entries-list');
+      var exportBox = document.getElementById('doc-export-box');
+      if (!listEl) { return; }
+
+      if (entries.length === 0) {
+        listEl.innerHTML = '<div class="empty-msg">Write any formula above, or tap <strong>&int; Demo</strong> to test.</div>';
+        if (exportBox) { exportBox.value = ''; }
+        return;
+      }
+
+      listEl.innerHTML = '';
+      entries.forEach(function (item, idx) {
+        var card = document.createElement('div');
+        card.className = 'entry-card';
+
+        var preview = document.createElement('div');
+        preview.className = 'entry-preview';
+        renderLatexInto(preview, item.latex, item.mode);
+
+        var row = document.createElement('div');
+        row.className = 'entry-controls';
+
+        var inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'latex-input';
+        inp.value = item.latex;
+        inp.setAttribute('aria-label', 'Edit LaTeX source');
+        inp.addEventListener('input', function () {
+          item.latex = inp.value;
+          renderLatexInto(preview, item.latex, item.mode);
+          /* Also update matching in-place canvas card if open */
+          var canvasCard = document.querySelector('.canvas-math-card[data-entry-id="' + item.id + '"] div');
+          if (canvasCard) {
+            renderLatexInto(canvasCard, item.latex, item.mode);
+          }
+          updateExportBuffer();
+        });
+
+        var copyRawBtn = document.createElement('button');
+        copyRawBtn.type = 'button';
+        copyRawBtn.className = 'btn';
+        copyRawBtn.textContent = 'Copy LaTeX';
+        copyRawBtn.addEventListener('click', function () {
+          copyString(item.latex, 'Copied raw LaTeX');
+        });
+
+        var copyMathBtn = document.createElement('button');
+        copyMathBtn.type = 'button';
+        copyMathBtn.className = 'btn';
+        copyMathBtn.textContent = 'Copy $$';
+        copyMathBtn.addEventListener('click', function () {
+          var wrapped = item.mode === 'mixed' ? item.latex : ('$$' + item.latex + '$$');
+          copyString(wrapped, 'Copied $$...$$');
+        });
+
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn';
+        delBtn.textContent = '\u00d7';
+        delBtn.addEventListener('click', function () {
+          entries.splice(idx, 1);
+          var cCard = document.querySelector('.canvas-math-card[data-entry-id="' + item.id + '"]');
+          if (cCard) { cCard.remove(); }
+          renderEntriesList();
+        });
+
+        row.appendChild(inp);
+        row.appendChild(copyRawBtn);
+        row.appendChild(copyMathBtn);
+        row.appendChild(delBtn);
+
+        card.appendChild(preview);
+        card.appendChild(row);
+        listEl.appendChild(card);
+      });
+
+      updateExportBuffer();
+    }
+
+    function updateExportBuffer() {
+      var exportBox = document.getElementById('doc-export-box');
+      if (!exportBox) { return; }
+      var chronological = entries.slice().reverse();
+      exportBox.value = chronological.map(function (e) {
+        return e.mode === 'mixed' ? e.latex : ('$$' + e.latex + '$$');
+      }).join('\n\n');
+    }
+
+    function copyString(str, statusText) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(str).then(function () {
+          setStatus(statusText || 'Copied!');
+        }).catch(function () {
+          fallbackCopy(str, statusText);
+        });
+      } else {
+        fallbackCopy(str, statusText);
+      }
+    }
+
+    function fallbackCopy(str, statusText) {
+      var ta = document.createElement('textarea');
+      ta.value = str;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); setStatus(statusText || 'Copied!'); } catch (e) {}
+      ta.remove();
+    }
+
+    function copyAllLatex(fmtMode) {
+      if (entries.length === 0) { return; }
+      var chronological = entries.slice().reverse();
+      var out = chronological.map(function (e) {
+        if (fmtMode === 'raw') { return e.latex; }
+        return e.mode === 'mixed' ? e.latex : ('$$' + e.latex + '$$');
+      }).join('\n\n');
+      copyString(out, fmtMode === 'raw' ? 'Copied all LaTeX' : 'Copied all $$...$$');
+    }
+
+    function clearEntries() {
+      entries = [];
+      var ov = document.getElementById('overlay-layer');
+      if (ov) { ov.innerHTML = ''; }
+      renderEntriesList();
+      setStatus('Cleared list');
+    }
+
+    /* Keyboard shortcut: Enter converts pending ink */
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        e.preventDefault();
+        convertPendingInk();
+      }
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+    document.addEventListener('DOMContentLoaded', function () {
+      captureKeyFromUrl();
+      updateKeyBtnLabel();
+      tryPullKeyFromPrivateGist();
+      resizeCanvas();
+      setTimeout(resizeCanvas, 150);
+    });
+  </script>
+</body>
+</html>
